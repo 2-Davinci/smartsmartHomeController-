@@ -1,0 +1,125 @@
+#include <Servo.h>
+
+// Pin Configurations (KEPT EXACTLY AS PROVIDED)
+const int hc05_RX = 1;          // GP1
+const int hc05_TX = 0;          // GP0
+const int light1_Device = 2;    // GP2 (Door LED)
+const int light2_Device = 3;    // GP3 (Garage LED)
+const int light3_Device = 4;    // GP4 (Gate LED)
+
+const int servoDoorPin = 15;    // GP18 (Door Servo)
+const int servoGaragePin = 16;  // GP16 (Garage Servo)
+const int servoGatePin = 17;    // GP17 (Gate Continuous Servo)
+
+const int switch_open = 19;     // GP19 (Gate Open Switch Only)
+const int switch_close = 20;    // GP20 (Gate Close Switch Only)
+const int connected_status = 25;// Pico onboard LED
+
+// State Tracking
+int old_door = 0, old_garage = 0, old_gate = 0;
+
+Servo servoD, servoGG, servoG;
+
+void setup() {
+  Serial.begin(115200); 
+  Serial1.begin(9600);  // Bluetooth Serial (HC-05)
+  
+  delay(1500); 
+  Serial.println("=========================================");
+  Serial.println("   ACTIVE BRAKING (ANTI-DRIFT) SYSTEM    ");
+  Serial.println("=========================================");
+  
+  servoD.attach(servoDoorPin);
+  servoGG.attach(servoGaragePin);
+  servoG.attach(servoGatePin);
+  
+  pinMode(light1_Device, OUTPUT);
+  pinMode(light2_Device, OUTPUT);
+  pinMode(light3_Device, OUTPUT);
+  pinMode(connected_status, OUTPUT);
+  
+  pinMode(switch_open, INPUT_PULLUP);
+  pinMode(switch_close, INPUT_PULLUP);
+
+  digitalWrite(connected_status, HIGH);
+  
+  digitalWrite(light1_Device, HIGH);  
+  digitalWrite(light2_Device, HIGH);  
+  digitalWrite(light3_Device, HIGH);      
+
+  servoG.write(90); // Stop gate initially
+  delay(500); 
+}
+
+void loop() {
+  if (Serial1.available()) {
+    String command = Serial1.readStringUntil('\n');
+    command.trim();
+    
+    Serial.print("\n[BLUETOOTH] Executing Command: \"");
+    Serial.print(command);
+    Serial.println("\"");
+
+    // --- 1. INDIVIDUAL LED CONTROLS ---
+    if (command == "L1ON")        digitalWrite(light1_Device, HIGH);
+    else if (command == "L1OFF")  digitalWrite(light1_Device, LOW);
+    
+    if (command == "L2ON")        digitalWrite(light2_Device, HIGH);
+    else if (command == "L2OFF")  digitalWrite(light2_Device, LOW);
+
+    if (command == "L3ON")        digitalWrite(light3_Device, HIGH);
+    else if (command == "L3OFF")  digitalWrite(light3_Device, LOW);
+
+    // --- 2. INDIVIDUAL DOOR CONTROLS ---
+    if (command == "DOOROPEN" && old_door != 1) {
+      for(int posDegrees = -90; posDegrees <= 90; posDegrees++) { servoD.write(posDegrees + 90); delay(5); }
+      old_door = 1;
+    } else if (command == "DOORCLOSE" && old_door != 0) {
+      for(int posDegrees = 90; posDegrees >= -90; posDegrees--) { servoD.write(posDegrees + 90); delay(5); }
+      old_door = 0;
+    }
+
+    // --- 3. INDIVIDUAL GARAGE CONTROLS ---
+    if (command == "GARAGEOPEN" && old_garage != 1) {
+      for(int posDegrees = -90; posDegrees <= 90; posDegrees++) { servoGG.write(posDegrees + 90); delay(5); }
+      old_garage = 1;
+    } else if (command == "GARAGECLOSE" && old_garage != 0) {
+      for(int posDegrees = 90; posDegrees >= -90; posDegrees--) { servoGG.write(posDegrees + 90); delay(5); }
+      old_garage = 0;
+    }
+
+    // --- 4. INDIVIDUAL GATE CONTROLS (With Active Braking Pulse) ---
+    if (command == "GATEOPEN" && old_gate != 1) {
+      Serial.println("[GATE] Opening Gate...");
+      servoG.write(45); // Drive forward
+      
+      while(1) {
+        if(digitalRead(switch_open) == LOW) { 
+          servoG.write(135); // Quick reverse pulse to counteract forward drift
+          delay(40);         // Lasts for only 40 milliseconds
+          servoG.write(90);  // Hard stop
+          Serial.println("[GATE] Open Switch triggered. Active brake applied.");
+          break; 
+        }
+        delay(2); 
+      }
+      old_gate = 1;
+    } 
+    else if (command == "GATECLOSE" && old_gate != 0) {
+      Serial.println("[GATE] Closing Gate...");
+      servoG.write(135); // Drive backward
+      
+      while(1) {
+        if(digitalRead(switch_close) == LOW) { 
+          servoG.write(45);  // Quick forward pulse to counteract backward drift
+          delay(40);         // Lasts for only 40 milliseconds
+          servoG.write(90);  // Hard stop
+          Serial.println("[GATE] Close Switch triggered. Active brake applied.");
+          break; 
+        }
+        delay(2); 
+      }
+      old_gate = 0;
+    }
+  }
+}                                                                                                                                                                                                                                                                                                   
